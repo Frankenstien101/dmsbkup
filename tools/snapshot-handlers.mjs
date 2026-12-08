@@ -12,7 +12,7 @@ const files=[
 ];
 const manifest=[];
 for(const name of files){
-  const data=await readFile(path.join(root,name));
+  const data=Buffer.from((await readFile(path.join(root,name),'utf8')).replace(/\r\n/g,'\n'));
   await mkdir(path.dirname(path.join(target,name)),{recursive:true});
   await writeFile(path.join(target,name),data);
   manifest.push({file:name,sha256:createHash('sha256').update(data).digest('hex')});

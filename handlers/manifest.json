@@ -9,7 +9,7 @@
   },
   {
     "file": "mobile dms/backend/catalog.php",
-    "sha256": "f1dd0dc87f6c3683ebdac6816cbe9c594f7f0c02d6b0dd31676888b9cf638197"
+    "sha256": "299bc92c8ce76a496a9ece51c304f1f97ca1e84e7a4f41515e56ae6d19e5096c"
   },
   {
     "file": "mobile dms/backend/transaction_date.php",
@@ -41,6 +41,6 @@
   },
   {
     "file": "mobile dms/backend/store_requests.php",
-    "sha256": "cf042d063cca9e8de8eb44ccd526e3adf3125c285519d8ba4999bac4ee3e0bc5"
+    "sha256": "9c9197827d77b4a918f1e5b2d90ae4f4c586ca7e6679770f03e2385a35abfa17"
   }
 ]
