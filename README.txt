@@ -7,19 +7,14 @@ Do not copy node_modules. Vercel installs the pinned dependencies automatically.
 DEPLOY
 1. Open this folder as the project root and add it to your new Git repository.
 2. Import that repository into Vercel. Framework preset: Other. Node: 24.x.
-3. Add these Vercel server environment variables before deployment:
-   AZURE_SQL_SERVER        Existing Azure SQL hostname, without tcp: or ,1433
-   AZURE_SQL_DATABASE      Existing Azure database name
-   AZURE_SQL_USER          Existing SQL username
-   AZURE_SQL_PASSWORD      Existing SQL password
-   DMS_MOBILE_SIGNING_KEY  Exact existing production Mobile DMS signing key
+3. The existing Azure connection and Mobile DMS signing key are configured in
+   lib/server-config.mjs. No environment variables are required.
 4. Ensure the Azure SQL firewall permits the Vercel deployment's outbound IPs.
 5. Deploy. Open /api/sync?action=health to verify database availability.
 
-The signing key is the returned string in the production IIS file:
-mobile dms/backend/private/signing-key.php
-Enter only that string, without PHP code or surrounding quotes. Do not commit
-it or database passwords to Git. No credentials are included in this folder.
+lib/server-config.mjs contains production credentials and must stay private.
+It is backend-only and included in the Vercel function, outside public/.
+Keep repository access restricted. Never copy this file into public/.
 
 RUNTIME
 Vercel runs api/sync.mjs as a Node.js function. No IIS or installed PHP server
