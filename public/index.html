@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mobile DMS backup</title><style>
+body{margin:0;padding:24px;background:#f3f5f8;color:#173451;font:16px/1.6 system-ui,sans-serif}
+main{max-width:600px;margin:60px auto;background:white;border-radius:16px;padding:30px}h1{font-size:26px;margin:0}
+button{padding:12px 20px;border:0;border-radius:8px;background:#174d87;color:white;font:inherit;cursor:pointer}
+#status{padding:16px 0;overflow-wrap:anywhere}
+</style></head><body><main><h1>Mobile DMS backup</h1>
+<p>Database transactions use Azure when the main DMS server is unavailable. Photos, PQR and GPS routes stay on the phone for the main server.</p>
+<button id="check">Check availability</button><div id="status" role="status" aria-live="polite">Ready to check.</div>
+</main><script>
+const button=document.getElementById('check'),status=document.getElementById('status');
+button.addEventListener('click',async()=>{button.disabled=true;status.textContent='Checking Azure backup…';
+try{const response=await fetch('/api/sync?action=health',{cache:'no-store'}),result=await response.json();
+if(!response.ok||!result.ok||result.service!=='dms-azure-backup')throw Error(result.message||'Backup is unavailable.');
+status.textContent='Azure backup is available. Supported operations: '+result.actions.join(', ');
+}catch(error){status.textContent=error.message||'Backup is unavailable.';}finally{button.disabled=false;}});
+</script></body></html>

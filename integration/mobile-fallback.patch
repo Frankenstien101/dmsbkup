@@ -1,0 +1,347 @@
+diff --git a/mobile dms/backend/api.php b/mobile dms/backend/api.php
+index d996c3d..a23b3b0 100644
+--- a/mobile dms/backend/api.php	
++++ b/mobile dms/backend/api.php	
+@@ -59,6 +59,7 @@ try {
+     // existing publication bypass. Do not enqueue these writes for Azure.
+     $conn->exec('SET CONTEXT_INFO 0x444D535F53455455505F53594E43');
+     require_once __DIR__.'/route_device.php';
++    require_once __DIR__.'/backup_identity.php';
+     if ($action === 'login') {
+         $input = json_input();
+         $login = trim((string)($input['username'] ?? ''));
+@@ -92,7 +93,8 @@ try {
+     $me['sellerSubId'] = trim((string) $account['SELLER_SUB_ID']);
+     $device=(string)($_SERVER['HTTP_X_DMS_DEVICE_ID']??'');
+     if ($action==='route-device') {
+-        reply(['ok'=>true,'routeDeviceAllowed'=>mobileRouteDevice($conn,$me,$device,true)]);
++        $allowed=mobileRouteDevice($conn,$me,$device,true);
++        reply(['ok'=>true,'routeDeviceAllowed'=>$allowed,'backupToken'=>$allowed?mobileBackupIdentity($me,$account,$device):null]);
+     }
+     if ($action==='logout') {
+         mobileReleaseRouteDevice($conn,$me,$device);reply(['ok'=>true]);
+diff --git a/mobile dms/frontend/App.tsx b/mobile dms/frontend/App.tsx
+index c9c1e68..6d4976b 100644
+--- a/mobile dms/frontend/App.tsx	
++++ b/mobile dms/frontend/App.tsx	
+@@ -16,7 +16,7 @@ import { applicationUpdateSize, type UpdateSize } from "./src/sync-usage";
+ import { reviewCoverage } from "./src/review-routes";
+ import { downloadWeeklyRoads } from "./src/route-cache";
+ import { recordRoutePoint, syncRouteHistory, downloadSyncedRouteHistory, cleanupRouteHistory } from "./src/route-history";
+-import { useServerConnection, serverReachable } from "./src/connectivity";
++import { useServerConnection, serverReachable, syncDestination } from "./src/connectivity";
+ import SyncStatus from "./src/SyncStatus";
+ import SyncConnection from "./src/SyncConnection";
+ import { bank } from "./src/bank-theme";
+@@ -75,6 +75,7 @@ import {
+   restoreSession,
+   saveSession,
+   synchronize,
++  synchronizeAzureBackup,
+   unsyncedDataCounts,
+   type UnsyncedDataCounts,
+   today,
+@@ -325,8 +326,19 @@ function MobileDMS() {
+     let restarting = false;
+     beginManualSync();
+     try {
+-      if (!(await serverReachable())) {
+-        Alert.alert("Sync unavailable", "Connect to the internet and make sure the DMS server is reachable.");
++      const connection=await syncDestination(setProgress);
++      if (version !== generation.current) return;
++      if(connection.destination==='azure-backup'){
++        try {
++          const result=await synchronizeAzureBackup(active,connection.api,connection.actions,value=>{
++            if(version===generation.current)setSyncProgress(value);
++          });
++          if(version!==generation.current)return;
++          if(previous)setSnapshot({...previous,savedAt:new Date().toISOString(),errors:result.errors});
++          Alert.alert(result.errors.length?'Azure backup partially completed':'Azure backup sync',
++            `${result.uploaded} transactions saved to Azure. ${result.pending} transactions remain pending. Photos, PQR and routes stay on this phone for the local server.`+
++            (result.errors.length?`\n\n${result.errors.join('\n')}`:''));
++        } catch(error){Alert.alert('Azure backup unavailable',message(error));}
+         return;
+       }
+       if (version !== generation.current) return;
+diff --git a/mobile dms/frontend/src/connectivity.ts b/mobile dms/frontend/src/connectivity.ts
+index f70e92e..305cf20 100644
+--- a/mobile dms/frontend/src/connectivity.ts	
++++ b/mobile dms/frontend/src/connectivity.ts	
+@@ -2,6 +2,53 @@ import { useEffect, useState } from "react";
+ import { AppState } from "react-native";
+ import { API, restoreSession } from "./data";
+ import {locationUploadWindow} from './activity-policy';
++import {selectSyncDestination} from './backup-sync-policy';
++
++// Set this to the deployed Vercel /api/sync HTTPS URL when building the app.
++const BACKUP_API = process.env.EXPO_PUBLIC_DMS_BACKUP_URL || '';
++
++async function probe(url:string,format:'none'|'text'|'json'='none',timeout=5000):Promise<{ok:boolean;status:number;data:any}|null>{
++  const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),timeout);
++  try{
++    const response=await fetch(url,{signal:abort.signal,cache:'no-store'});
++    const data=format==='json'?await response.json():format==='text'?await response.text():null;
++    return {ok:response.ok,status:response.status,data};
++  }
++  catch{return null;}finally{clearTimeout(timer);}
++}
++
++export async function internetReachable():Promise<boolean>{
++  // Independent of either DMS host; a working LAN alone is not internet access.
++  const google=await probe(`https://www.gstatic.com/generate_204?t=${Date.now()}`);
++  if(google?.status===204)return true;
++  const microsoft=await probe('https://www.msftconnecttest.com/connecttest.txt','text');
++  return !!microsoft?.ok&&microsoft.data.trim()==='Microsoft Connect Test';
++}
++
++export async function syncDestination(report:(message:string)=>void=()=>{}){
++  let attempts=0,actions:string[]=[];
++  let api='';
++  if(BACKUP_API){
++    const value=new URL(BACKUP_API);
++    if(value.protocol!=='https:'||value.username||value.password||value.search||value.hash||value.pathname!=='/api/sync')
++      throw Error('Configure the backup with its HTTPS /api/sync URL.');
++    api=value.toString();
++  }
++  const destination=await selectSyncDestination({
++    internetReachable:async()=>{report('Checking internet connection…');return internetReachable();},
++    localReachable:async()=>{report(`Checking local DMS server (${++attempts}/5)…`);return serverReachable();},
++    backupReachable:async()=>{
++      if(!api)throw Error('Local DMS is unavailable after five attempts. The Vercel backup URL has not been configured. Your work remains on the phone.');
++      report('Checking Azure backup…');
++      try{
++        const response=await probe(`${api}?action=health`,'json',15000),result=response?.data;
++        if(!response?.ok||!result?.ok||result.service!=='dms-azure-backup'||result.apiVersion!==1||result.databaseSource!=='azure'||!Array.isArray(result.actions))return false;
++        actions=result.actions.filter((action:unknown)=>typeof action==='string');return true;
++      }catch{return false;}
++    },
++  });
++  return {destination,api,actions};
++}
+ 
+ export async function serverReachable(): Promise<boolean> {
+   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 5000);
+diff --git a/mobile dms/frontend/src/data.ts b/mobile dms/frontend/src/data.ts
+index 7081d2a..224f2da 100644
+--- a/mobile dms/frontend/src/data.ts	
++++ b/mobile dms/frontend/src/data.ts	
+@@ -9,9 +9,11 @@ import type { ReportHistory, ReportOrder } from "./reports-model";
+ import type { RouteCoverage } from "./review-routes";
+ import { bookingCatalog, type BookingMaster } from "./order";
+ import { beginManualSync, endManualSync, manualSyncActive, requireApiSync } from "./network-policy";
++import { backupTableTransaction } from "./backup-sync-policy";
+ 
+ export const API = "https://dms.onebluesys.com/mobile%20dms/backend/api.php";
+ export type Session = {
++  backupToken?: string;
+   deviceId?: string;
+   routeDeviceAllowed?: boolean;
+   token: string;
+@@ -126,7 +128,8 @@ export async function registerRouteDevice(session:Session): Promise<Session> {
+   const deviceId=await routeDeviceIdentity();
+   const active={...session,deviceId};
+   const result=await networkRequest('route-device',active,{});
+-  return {...active,routeDeviceAllowed:result.routeDeviceAllowed===true};
++  return {...active,routeDeviceAllowed:result.routeDeviceAllowed===true,
++    backupToken:result.routeDeviceAllowed===true&&typeof result.backupToken==='string'?result.backupToken:undefined};
+ }
+ export const today = () =>
+   new Intl.DateTimeFormat("en-CA", {
+@@ -833,6 +836,66 @@ export async function saveRoad(session: Session, key: string, value: unknown) {
+     owner(session), key, JSON.stringify(value),
+   );
+ }
++export async function synchronizeAzureBackup(
++  session:Session, api:string, actions:string[], progress:(value:SyncProgress)=>void,
++):Promise<{uploaded:number;pending:number;errors:string[]}> {
++  requireApiSync('order');
++  if(!session.backupToken)throw Error('Backup identity is not available. Sync once with the updated local server before using Azure backup.');
++  const database=await transactionDb();
++  const pending=await database.getAllAsync<MobileTransaction>(
++    `SELECT * FROM mobile_transactions t WHERE owner=? AND synced=0
++      AND NOT (action='order' AND EXISTS (SELECT 1 FROM mobile_transactions c
++        WHERE c.owner=t.owner AND c.id=t.id AND c.action='booking-cancel' AND c.synced=0)) ORDER BY rowid`,owner(session));
++  const supported=new Set(actions),errors:string[]=[];
++  const eligible=pending.filter(row=>supported.has(row.action)&&backupTableTransaction(row.action,JSON.parse(row.payload)));
++  let uploaded=0;
++  startSyncUsage();
++  try {
++    await runTransfers(eligible.map(transaction=>({label:`Azure: ${transaction.action} ${transaction.id}`,direction:'upload' as const,
++      run:async(update:ItemProgress)=>{
++        update(0,1);
++        const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),65000);
++        try {
++          await database.runAsync('INSERT INTO mobile_transaction_attempts(owner,id,action,attempted) VALUES(?,?,?,1) ON CONFLICT(owner,id,action) DO UPDATE SET attempted=1',owner(session),transaction.id,transaction.action);
++          const body=JSON.parse(transaction.payload);
++          if(transaction.action==='van-unload'){
++            const inventory=await deviceInventory(session);
++            body.items=body.items.map((item:{lineId:number})=>{
++              const row=inventory?.items.find(value=>Number(value.LINE_ID)===item.lineId);
++              if(!row)throw Error('The saved unload inventory line is unavailable. It remains pending for the local server.');
++              return {...item,sku:row.ITEM_ID,batch:row.BATCH||'',itemsPerCase:Number(row.ITEM_PER_CASE),itemsPerSw:Number(row.ITEM_PER_SW)};
++            });
++          }
++          const response=await syncFetch(`${api}?action=${encodeURIComponent(transaction.action)}`,{
++            method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${session.backupToken}`,'X-DMS-Device-ID':session.deviceId||''},
++            body:JSON.stringify({...body,transactionDate:['store-request-cancel','booking-cancel'].includes(transaction.action)?body.transactionDate:transaction.day}),signal:abort.signal,
++          });
++          const result=JSON.parse(await syncResponseText(response));
++          if(!response.ok||!result.ok||result.service!=='dms-azure-backup'||result.apiVersion!==1||result.databaseSource!=='azure')
++            throw Error(result.message||'Azure did not confirm this transaction. It remains on the phone.');
++          if(transaction.action==='order'&&(!result.receipt||result.receipt.id!==transaction.id))
++            throw Error('Azure returned a different order identity. The transaction remains pending.');
++          if(transaction.action==='order'&&result.receipt.recoveredFromBusinessTables){
++            const previous=JSON.parse(transaction.result).receipt;
++            if(previous?.schemeContext)result.receipt.schemeContext=previous.schemeContext;
++          }
++          if(transaction.action==='booking-cancel'&&!result.cancelled?.cancelled)
++            throw Error('Azure did not confirm cancellation. The transaction remains pending.');
++          await database.runAsync('UPDATE mobile_transactions SET synced=1,result=?,error=NULL WHERE owner=? AND id=? AND action=?',
++            JSON.stringify(result),owner(session),transaction.id,transaction.action);
++          uploaded++;update(1,1);
++        } catch(error) {
++          const message=error instanceof Error?error.message:String(error);
++          errors.push(`${transaction.action} ${transaction.id}: ${message}`);
++          await database.runAsync('UPDATE mobile_transactions SET error=? WHERE owner=? AND id=? AND action=?',message,owner(session),transaction.id,transaction.action);
++          throw error;
++        } finally {clearTimeout(timer);}
++      },
++    })),progress);
++  } finally {finishSyncUsage();}
++  return {uploaded,pending:pending.length-uploaded,errors};
++}
++
+ export async function synchronize(
+   session: Session,
+   previous: Snapshot | null,
+diff --git a/mobile dms/backend/backup_identity.php b/mobile dms/backend/backup_identity.php
+new file mode 100644
+index 0000000..febf574
+--- /dev/null
++++ b/mobile dms/backend/backup_identity.php	
+@@ -0,0 +1,15 @@
++<?php
++declare(strict_types=1);
++
++// Azure deliberately has no seller_code or ROUTE_DEVICE_ID columns. A signed
++// credential carries the local identity without adding columns to Azure.
++function mobileBackupIdentity(array $me, array $account, string $device): string {
++    $payload=[
++        'companyId'=>(string)$me['companyId'],'siteId'=>(string)$me['siteId'],
++        'sellerId'=>(string)$me['sellerId'],'sellerLogin'=>(string)$me['sellerLogin'],
++        'sellerLineId'=>(string)$account['LINEID'],'sellerCode'=>dmsSellerCode($account),
++        'deviceId'=>mobileRouteDeviceId($device),'iat'=>time(),'exp'=>time()+30*86400,
++    ];
++    $body=b64url_encode(json_encode($payload,JSON_UNESCAPED_SLASHES));
++    return $body.'.'.b64url_encode(hash_hmac('sha256',$body,mobile_secret(),true));
++}
+diff --git a/mobile dms/frontend/src/backup-sync-policy.ts b/mobile dms/frontend/src/backup-sync-policy.ts
+new file mode 100644
+index 0000000..ef48f00
+--- /dev/null
++++ b/mobile dms/frontend/src/backup-sync-policy.ts	
+@@ -0,0 +1,42 @@
++export type SyncDestination = "local" | "azure-backup";
++
++export type SyncAvailability = {
++  internetReachable: () => Promise<boolean>;
++  localReachable: () => Promise<boolean>;
++  backupReachable: () => Promise<boolean>;
++};
++
++// Select once before uploads. A failed POST must never be redirected blindly.
++export async function selectSyncDestination(check: SyncAvailability): Promise<SyncDestination> {
++  if (!(await check.internetReachable())) throw Error("No internet connection. Your saved work remains on this phone.");
++  for (let attempt = 0; attempt < 5; attempt++) {
++    if (await check.localReachable()) return "local";
++    if (!(await check.internetReachable())) throw Error("Internet connection was lost. Your saved work remains on this phone.");
++  }
++  if (await check.backupReachable()) return "azure-backup";
++  throw Error("The DMS server and Azure backup are unavailable. Your saved work remains on this phone.");
++}
++
++// File-bearing operations stay on the device as complete, immutable requests.
++// Do not strip a photo and submit a partial store/PQR transaction.
++export const backupTableActions = new Set([
++  "order", "booking-cancel", "remittance-save", "van-unload", "van-proposal-save",
++  "van-lock", "van-accept", "van-reject", "store-request-save", "store-request-cancel", "store-relocate",
++  "store-create",
++]);
++
++export function backupTableTransaction(action: string, body: Record<string, unknown>): boolean {
++  if (!backupTableActions.has(action)) return false;
++  if (action === "order" && !["pick", "book", "bad"].includes(String(body.mode))) return false;
++  return !containsFileData(body);
++}
++
++function containsFileData(value: unknown): boolean {
++  if (typeof value === "string") {
++    return /^data:.*;base64,/i.test(value) || /^file:\/\//i.test(value) || /^content:\/\//i.test(value);
++  }
++  if (!value || typeof value !== "object") return false;
++  return Object.entries(value).some(([key, item]) =>
++    /^(photo\d*|photos|image\d*|images|base64|before|after|segments|file|files|uri)$/i.test(key) && item != null
++      || containsFileData(item));
++}
+diff --git a/mobile dms/tools/backup-sync-policy.test.mjs b/mobile dms/tools/backup-sync-policy.test.mjs
+new file mode 100644
+index 0000000..c23b2b5
+--- /dev/null
++++ b/mobile dms/tools/backup-sync-policy.test.mjs	
+@@ -0,0 +1,56 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { selectSyncDestination, backupTableTransaction } from '../frontend/src/backup-sync-policy.ts';
++
++test('offline does not probe either server or lose pending work', async () => {
++  let probes = 0;
++  await assert.rejects(selectSyncDestination({
++    internetReachable: async () => false,
++    localReachable: async () => { probes++; return false; },
++    backupReachable: async () => { probes++; return true; },
++  }), /No internet/);
++  assert.equal(probes, 0);
++});
++
++test('local recovery on any of five attempts prevents fallback', async () => {
++  for (let success = 1; success <= 5; success++) {
++    let attempts = 0;
++    assert.equal(await selectSyncDestination({
++      internetReachable: async () => true,
++      localReachable: async () => ++attempts === success,
++      backupReachable: async () => { assert.fail('Backup must not be contacted'); },
++    }), 'local');
++    assert.equal(attempts, success);
++  }
++});
++
++test('backup selection requires five failed primary checks with internet still working', async () => {
++  const calls = [];
++  assert.equal(await selectSyncDestination({
++    internetReachable: async () => { calls.push('internet'); return true; },
++    localReachable: async () => { calls.push('local'); return false; },
++    backupReachable: async () => { calls.push('backup'); return true; },
++  }), 'azure-backup');
++  assert.deepEqual(calls, ['internet', ...Array.from({length:5},()=>['local','internet']).flat(), 'backup']);
++});
++
++test('files, PQR, routes and mixed file/database requests cannot go to Azure', () => {
++  assert.equal(backupTableTransaction('order', { mode: 'book', lines: [] }), true);
++  assert.equal(backupTableTransaction('remittance-save', { cash: 100 }), true);
++  assert.equal(backupTableTransaction('pqr-save', {}), false);
++  assert.equal(backupTableTransaction('route-history-save', {}), false);
++  assert.equal(backupTableTransaction('store-create', { photo: {} }), false);
++  assert.equal(backupTableTransaction('store-photo', {}), false);
++  assert.equal(backupTableTransaction('order', { mode: 'pick', nested: { uri: 'file:///photo.jpg' } }), false);
++  assert.equal(backupTableTransaction('order', { mode: 'pick', hidden: 'data:image/jpeg;base64,abcd' }), false);
++});
++
++test('a lost internet connection stops retries before contacting backup',async()=>{
++  let checks=0,attempts=0;
++  await assert.rejects(selectSyncDestination({
++    internetReachable:async()=>++checks<3,
++    localReachable:async()=>{attempts++;return false;},
++    backupReachable:async()=>{assert.fail('Offline must never select Azure');},
++  }),/connection was lost/);
++  assert.equal(attempts,2);
++});

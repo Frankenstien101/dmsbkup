@@ -1,0 +1,46 @@
+[
+  {
+    "file": "DB/seller_code.php",
+    "sha256": "597680f658ec6dcd816c925037fca924dbc744800a83ac19c22c45c45bbd80ae"
+  },
+  {
+    "file": "mobile dms/backend/orders.php",
+    "sha256": "4abdc207f96415b170cd2bf7398d3e3b329128172047b4f6d00df3d1c122223a"
+  },
+  {
+    "file": "mobile dms/backend/catalog.php",
+    "sha256": "f1dd0dc87f6c3683ebdac6816cbe9c594f7f0c02d6b0dd31676888b9cf638197"
+  },
+  {
+    "file": "mobile dms/backend/transaction_date.php",
+    "sha256": "68607e1f192beca78bc55a253ce2670c5fe70b9fd844d4193a9487ea0a712bc8"
+  },
+  {
+    "file": "mobile dms/backend/van.php",
+    "sha256": "c9c447aae1dc737ce91cfd36f458d1b04a217cfd04cc29893e9d2e5e28ba8940"
+  },
+  {
+    "file": "mobile dms/backend/remittances.php",
+    "sha256": "0723704e89b5aec8dc069580324b26892bf4c5ad23b9dcc0e39b769a7c3df849"
+  },
+  {
+    "file": "mobile dms/backend/stores.php",
+    "sha256": "e4426c1d31d3062cc3516451a5d51fdfc167e476a165f5d76f7179c79f602d3e"
+  },
+  {
+    "file": "mobile dms/backend/store_images.php",
+    "sha256": "c25389317892d45e51931ef5460ed0c4982f7a3872081ba961a64cde75a1f875"
+  },
+  {
+    "file": "mobile dms/backend/config.php",
+    "sha256": "88a1167c909246804725eb62da9b490df1e31974a7d05ebb6340dbe20346508a"
+  },
+  {
+    "file": "mobile dms/backend/relocations.php",
+    "sha256": "7039eb0faf3e22e9bd2582364e53187d193f7d2c63d16974bb7106b7a2eee0ac"
+  },
+  {
+    "file": "mobile dms/backend/store_requests.php",
+    "sha256": "cf042d063cca9e8de8eb44ccd526e3adf3125c285519d8ba4999bac4ee3e0bc5"
+  }
+]

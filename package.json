@@ -1,0 +1,16 @@
+{
+  "name": "dms-mobile-azure-backup",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" },
+  "scripts": {
+    "build": "node tools/verify-package.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@php-wasm/node-8-3": "3.1.68",
+    "@php-wasm/universal": "3.1.68",
+    "mssql": "12.8.4"
+  }
+}
