@@ -40,7 +40,8 @@ function backupExistingOrder(AzureBackupPDO $db, array $request): ?array {
         $header=$headers[0];
         if (trim((string)$header['CUSTOMER_ID'])!==trim((string)$body['customer']) ||
             trim((string)$header['SELLER_ID'])!==trim((string)$account['SELLER_SUB_ID']) ||
-            trim((string)$header['CREATED_BY'])!==$me['sellerLogin'] || trim((string)$header['INVOICE_TYPE'])!=='MOBILE' ||
+            trim((string)$header['CREATED_BY'])!==$me['sellerLogin'] ||
+            !in_array(trim((string)$header['INVOICE_TYPE']),$mode==='book'?['PORTAL','MOBILE']:['MOBILE'],true) ||
             ($mode==='pick' && trim((string)$header['INVOICE_NUMBER'])!==(string)($metadata['invoiceNumber']??$id)))
             throw new InvalidArgumentException('This order ID already belongs to different business data.');
         $query=$db->prepare('SELECT ITEM_ID,DESCRIPTION,BATCH,CS,SW,IT,CS_AMOUNT,SW_AMOUNT,IT_AMOUNT FROM dbo.Aquila_Sales_Order_Details WHERE COMPANY_ID=? AND SITE_ID=? AND TRANSACTION_ID=? ORDER BY LINE_ID');

@@ -549,7 +549,7 @@ function dmsMobileCompleteOrder(
                 $scope[0],
                 $scope[1],
                 $id,
-                "MOBILE",
+                $mode === "book" ? "PORTAL" : "MOBILE",
                 $mode === "pick" ? $invoiceNumber : null,
                 $date,
                 $seller,

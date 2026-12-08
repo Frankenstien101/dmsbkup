@@ -10,7 +10,7 @@ const input=()=>({action:'order',hasReceiptTable:false,
 });
 
 class BusinessDatabase{
-  constructor(existing=false){this.existing=existing;this.messages=[];this.active=false;}
+  constructor(existing=false,invoiceType='MOBILE'){this.existing=existing;this.invoiceType=invoiceType;this.messages=[];this.active=false;}
   async rollback(){this.active=false;}
   async message(raw){
     const message=JSON.parse(raw);this.messages.push(message);
@@ -23,7 +23,7 @@ class BusinessDatabase{
     }else if(/SELECT LINEID FROM dbo.Aquila_Seller/.test(query))rows=[{LINEID:'9'}];
     else if(/sp_getapplock/.test(query))rows=[{result:0}];
     else if(/SELECT CUSTOMER_ID,CUSTOMER_NAME/.test(query)&&this.existing)
-      rows=[{CUSTOMER_ID:'STORE',CUSTOMER_NAME:'Store',SELLER_ID:'SUB',CREATED_BY:'seller',INVOICE_TYPE:'MOBILE',
+      rows=[{CUSTOMER_ID:'STORE',CUSTOMER_NAME:'Store',SELLER_ID:'SUB',CREATED_BY:'seller',INVOICE_TYPE:this.invoiceType,
         INVOICE_NUMBER:null,STATUS:'ORDERED',TOTAL_AMOUNT:20,DISCOUNT:0,STORE_DISCOUNT:0,DocumentDate:'2026-12-08'}];
     else if(/SELECT ITEM_ID,DESCRIPTION,BATCH/.test(query)&&this.existing)
       rows=[{ITEM_ID:'SKU',DESCRIPTION:'Product',BATCH:'DEFAULT',CS:0,SW:0,IT:2,CS_AMOUNT:0,SW_AMOUNT:0,IT_AMOUNT:20}];
@@ -49,6 +49,7 @@ test('the existing PHP booking rules write business tables without creating Azur
   assert.equal(writes.length,2);
   assert.match(writes[0].sql,/Aquila_Sales_Order_Details/);
   assert.match(writes[1].sql,/Aquila_Sales_Order_Transactions/);
+  assert.equal(writes[1].values[3],'PORTAL');
   assert.equal(db.messages.some(message=>/DMS_Mobile_Orders/.test(message.sql||'')),false);
   assert.equal(db.messages.filter(message=>message.operation==='commit').length,1);
 });
@@ -65,6 +66,7 @@ test('invoice processing keeps the existing batch conversion, invoice, ledger an
   assert.equal(writes.length,4);
   assert.equal(writes.some(message=>/Aquila_Invoice_lines/.test(message.sql)),true);
   assert.equal(writes.some(message=>/Aquila_Stock_Ledger/.test(message.sql)),true);
+  assert.equal(writes.find(message=>/Aquila_Sales_Order_Transactions/.test(message.sql)).values[3],'MOBILE');
   assert.equal(db.messages.filter(message=>message.operation==='commit').length,1);
 });
 
@@ -80,6 +82,13 @@ test('a lost response retries the same persisted booking without inserting anoth
   const db=new BusinessDatabase(true);
   const result=await runBusinessHandler(input(),db);
   assert.equal(result.receipt.orderId,'20123261208090000');
+  assert.equal(result.receipt.recoveredFromBusinessTables,true);
+  assert.equal(db.messages.some(message=>/^\s*(INSERT|UPDATE|DELETE)/.test(message.sql||'')),false);
+});
+
+test('a PORTAL booking retry recovers without inserting another order',async()=>{
+  const db=new BusinessDatabase(true,'PORTAL');
+  const result=await runBusinessHandler(input(),db);
   assert.equal(result.receipt.recoveredFromBusinessTables,true);
   assert.equal(db.messages.some(message=>/^\s*(INSERT|UPDATE|DELETE)/.test(message.sql||'')),false);
 });
